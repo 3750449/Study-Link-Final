@@ -1,12 +1,19 @@
+# Node
 node_modules/
 dist/
 build/
 *.log
+npm-debug.log*
+
+# Env & secrets
 .env
 .env.*
-studylink.db*
 *.sqlite
+studylink.db*
+
+# OS/editor
 .DS_Store
-# optional:
-studylink-frontend@0.0.0/node_modules/
-studylink-frontend@0.0.0/dist/
+Thumbs.db
+
+# Artifacts in subfolders
+studylink-frontend@0.0.0/
