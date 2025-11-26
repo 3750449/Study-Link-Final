@@ -1,0 +1,12 @@
+/* src/pages/AboutUs.css */
+.about {
+  color: #212529;              /* dark text */
+  background: transparent;
+}
+
+.about .card {
+  background: #fff;            /* white card */
+  color: #212529;              /* dark text inside card */
+}
+
+.about .text-muted { color: #6c757d; }

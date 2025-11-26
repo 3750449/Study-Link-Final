@@ -1,101 +1,157 @@
+// server.js
+require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
-const path = require('path');
-require('dotenv').config();
+const cookieParser = require('cookie-parser');
+const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 
-// Switch driver based on env
-const useMySQL = !!process.env.MYSQL_HOST;
-const db = useMySQL ? require('./db.mysql') : require('./db'); // db.mysql.js or db.js (sqlite)
+const { all, run, pool } = require('./db.mysql.js');
 
 const app = express();
-const PORT = process.env.PORT || 8199;
-const distDir = path.join(__dirname, 'studylink-frontend', 'dist');
 
-app.use(cors());
-app.use(express.json({ limit: '1mb' }));
-app.use(express.static(distDir));
+// ---------- config ----------
+const PORT = process.env.PORT || 3000;
+const FRONTEND_ORIGIN = (process.env.FRONTEND_ORIGIN || 'http://localhost:5173')
+  .split(',')
+  .map(s => s.trim());
+const COOKIE_NAME = process.env.COOKIE_NAME || 'sid';
+const COOKIE_SECRET = process.env.COOKIE_SECRET || 'dev-cookie-secret';
 
-// --- API ---
-app.get('/api/health', (_req, res) => {
-  res.json({
-    ok: true,
-    service: 'studylink-api',
-    driver: useMySQL ? 'mysql' : 'sqlite',
-    timestamp: new Date().toISOString(),
+// in-memory sessions (fine for dev)
+const sessions = new Map();
+
+// ---------- middleware ----------
+app.use(cors({
+  origin: FRONTEND_ORIGIN,
+  credentials: true,            // <— allow cookies
+}));
+app.use(express.json());
+app.use(cookieParser(COOKIE_SECRET));
+
+// ---------- db: ensure users table exists ----------
+async function init() {
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+      email VARCHAR(255) NOT NULL UNIQUE,
+      name  VARCHAR(120) NULL,
+      password_hash VARCHAR(255) NOT NULL,
+      createdAt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+      updatedAt DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+      PRIMARY KEY (id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+  `);
+}
+init().catch(err => {
+  console.error('DB init failed:', err);
+  process.exit(1);
+});
+
+// ---------- helpers ----------
+async function getUserByEmail(email) {
+  const rows = await all(`SELECT id, email, name, password_hash FROM users WHERE email = ? LIMIT 1`, [email]);
+  return rows[0] || null;
+}
+function setSessionCookie(res, userId) {
+  const sid = crypto.randomBytes(24).toString('hex');
+  sessions.set(sid, { userId, createdAt: Date.now() });
+
+  res.cookie(COOKIE_NAME, sid, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: false,              // set true behind HTTPS
+    maxAge: 1000 * 60 * 60 * 24 * 7, // 7 days
+    signed: true,
+    path: '/',
   });
+}
+
+function currentUser(req) {
+  const sid = req.signedCookies?.[COOKIE_NAME];
+  if (!sid) return null;
+  const sess = sessions.get(sid);
+  return sess || null;
+}
+
+// ---------- routes ----------
+app.get('/api/health', (req, res) => {
+  res.json({ ok: true, time: new Date().toISOString() });
 });
 
-// List notes (optionally by course)
-app.get('/api/notes', async (req, res) => {
+app.post('/api/auth/register', async (req, res) => {
   try {
-    const { course } = req.query;
-    const base =
-      'SELECT id, title, course, content, DATE_FORMAT(createdAt, "%Y-%m-%dT%H:%i:%s.%fZ") AS createdAt FROM notes';
-    const sql = course
-      ? `${base} WHERE course = ? ORDER BY id DESC`
-      : `${base} ORDER BY id DESC`;
-    const rows = await db.all(sql, course ? [course] : []);
-    res.json(rows);
-  } catch (err) {
-    console.error('GET /api/notes failed:', err);
-    res.status(500).json({ error: 'internal server error' });
-  }
-});
-
-// Create a new note
-app.post('/api/notes', async (req, res) => {
-  try {
-    const { title, course, content } = req.body || {};
-    if (!title || !course || !content) {
-      return res
-        .status(400)
-        .json({ error: 'title, course, content required' });
+    const { email, password, name } = req.body || {};
+    if (!email || !password) {
+      return res.status(400).json({ error: 'email and password are required' });
     }
-
-    // Insert without createdAt — MySQL sets it
-    const info = await db.run(
-      'INSERT INTO notes (title, course, content) VALUES (?,?,?)',
-      [title, course, content]
+    if (password.length < 6) {
+      return res.status(400).json({ error: 'password must be at least 6 characters' });
+    }
+    const existing = await getUserByEmail(email);
+    if (existing) {
+      return res.status(409).json({ error: 'email already registered' });
+    }
+    const hash = await bcrypt.hash(password, 10);
+    const result = await run(
+      `INSERT INTO users (email, name, password_hash, createdAt, updatedAt)
+       VALUES (?, ?, ?, NOW(3), NOW(3))`,
+      [email, name ?? null, hash]
     );
-
-    // Fetch the new row to return with proper ISO timestamp
-    const rows = await db.all(
-      'SELECT id, title, course, content, DATE_FORMAT(createdAt, "%Y-%m-%dT%H:%i:%s.%fZ") AS createdAt FROM notes WHERE id = ?',
-      [info.lastInsertRowid || info.insertId]
-    );
-
-    res.status(201).json(rows[0]);
+    setSessionCookie(res, result.lastInsertRowid);
+    res.status(201).json({ id: result.lastInsertRowid, email, name: name ?? null });
   } catch (err) {
-    console.error('POST /api/notes failed:', err);
-    res.status(500).json({ error: 'internal server error' });
+    console.error('register error:', err);
+    res.status(500).json({ error: 'internal error' });
   }
 });
 
-// Delete note by ID
-app.delete('/api/notes/:id', async (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   try {
-    const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      return res.status(400).json({ error: 'invalid id' });
+    const { email, password } = req.body || {};
+    if (!email || !password) {
+      return res.status(400).json({ error: 'email and password are required' });
     }
-    const info = await db.run('DELETE FROM notes WHERE id = ?', [id]);
-    if (info.changes === 0 && !info.affectedRows) {
-      return res.status(404).json({ error: 'not found' });
+    const user = await getUserByEmail(email);
+    if (!user) {
+      return res.status(401).json({ error: 'invalid credentials' });
     }
-    res.status(204).end();
+    const ok = await bcrypt.compare(password, user.password_hash);
+    if (!ok) {
+      return res.status(401).json({ error: 'invalid credentials' });
+    }
+    setSessionCookie(res, user.id);
+    res.json({ id: user.id, email: user.email, name: user.name });
   } catch (err) {
-    console.error('DELETE /api/notes/:id failed:', err);
-    res.status(500).json({ error: 'internal server error' });
+    console.error('login error:', err);
+    res.status(500).json({ error: 'internal error' });
   }
 });
 
-// --- SPA fallback ---
-// Send index.html for all non-API routes
-app.get(/^(?!\/api\/).*/, (_req, res) => {
-  res.sendFile(path.join(distDir, 'index.html'));
+app.get('/api/auth/me', async (req, res) => {
+  try {
+    const sess = currentUser(req);
+    if (!sess) return res.status(401).json({ error: 'not authenticated' });
+    const rows = await all(`SELECT id, email, name FROM users WHERE id = ? LIMIT 1`, [sess.userId]);
+    if (!rows[0]) return res.status(401).json({ error: 'not authenticated' });
+    res.json(rows[0]);
+  } catch (err) {
+    console.error('me error:', err);
+    res.status(500).json({ error: 'internal error' });
+  }
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`✅ API listening on http://0.0.0.0:${PORT}`);
-  console.log(`✅ Frontend served from ${distDir}`);
+app.post('/api/auth/logout', (req, res) => {
+  const sid = req.signedCookies?.[COOKIE_NAME];
+  if (sid) sessions.delete(sid);
+  res.clearCookie(COOKIE_NAME, { path: '/' });
+  res.json({ ok: true });
+});
+
+// (optional) catch-all
+app.use((req, res) => res.status(404).json({ error: 'not found' }));
+
+app.listen(PORT, () => {
+  console.log(`API listening on :${PORT}`);
+  console.log('Allowed CORS origins:', FRONTEND_ORIGIN);
 });

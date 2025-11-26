@@ -1,0 +1,62 @@
+# ===== File: ~/bin/studylink =====
+#!/usr/bin/env bash
+set -euo pipefail
+
+APP="studylink"                         # PM2 app name
+ROOT="$HOME/370-Project-folder/studylink-Folder"
+FE="$ROOT/studylink-frontend"
+PORT="${PORT:-8199}"                    # falls back to 8199 if not set
+CMD="${1:-start}"
+
+say(){ echo -e "[studylink] $*"; }
+
+start() {
+  # optional: build SPA if dist is missing
+  if [ ! -d "$FE/dist" ]; then
+    say "No dist/ found; building frontend (vite) ..."
+    (cd "$FE" && npm i && npm run build >/dev/null 2>&1 || true)
+  fi
+
+  cd "$ROOT"
+  if pm2 describe "$APP" >/dev/null 2>&1; then
+    say "Restarting PM2 app '$APP' ..."
+    pm2 restart "$APP" --time >/dev/null
+  else
+    say "Starting PM2 app '$APP' ..."
+    pm2 start server.js --name "$APP" --time >/dev/null
+  fi
+
+  say "PM2 status:"
+  pm2 status "$APP" | sed -n '1,5p'
+
+  say "Trying health check ..."
+  if curl -fsS "http://localhost:${PORT}/api/health" >/dev/null; then
+    say "API up on http://localhost:${PORT}/"
+  else
+    say "Health check failed on :${PORT} — check pm2 logs $APP"
+  fi
+}
+
+stop() {
+  pm2 stop "$APP" || true
+  say "Stopped $APP"
+}
+
+status() {
+  pm2 status "$APP" || true
+}
+
+open_local() {
+  # This opens a browser on the *Blue* machine (usually not what you want),
+  # but we keep it in case a GUI is available.
+  command -v xdg-open >/dev/null && xdg-open "http://localhost:${PORT}/" >/dev/null 2>&1 || true
+}
+
+case "$CMD" in
+  start)  start ;;
+  stop)   stop ;;
+  restart) start ;;
+  status) status ;;
+  open)   open_local ;;
+  *) echo "Usage: studylink {start|stop|restart|status|open}"; exit 2 ;;
+esac

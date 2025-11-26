@@ -1,8 +1,12 @@
 node_modules/
-studylink.db
+dist/
+build/
 *.log
 .env
+.env.*
+studylink.db*
+*.sqlite
 .DS_Store
-npm-debug.log*
-yarn-error.log*
-.pnpm-debug.log*
+# optional:
+studylink-frontend@0.0.0/node_modules/
+studylink-frontend@0.0.0/dist/

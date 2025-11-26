@@ -1,0 +1,54 @@
+// src/pages/About.tsx
+import "./About.css";
+
+export default function About() {
+  return (
+    <section className="about container">
+      <h2 className="mb-3">About StudyLink</h2>
+      <p className="lead">
+        StudyLink is a lightweight notes app for classes—searchable, fast, and simple.
+      </p>
+
+      <div className="row g-4 mt-2">
+        <div className="col-md-6">
+          <div className="card h-100">
+            <div className="card-body">
+              <h5 className="card-title">Our Mission</h5>
+              <p className="card-text">
+                Help students capture and find class notes quickly so they can focus on learning.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="col-md-6">
+          <div className="card h-100">
+            <div className="card-body">
+              <h5 className="card-title">What You Can Do</h5>
+              <ul className="m-0">
+                <li>Create notes by course</li>
+                <li>Search titles and content</li>
+                <li>Quick edit or delete notes</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <hr className="my-4" />
+
+      <div className="row g-4">
+        <div className="col-md-6">
+          <h5>Contact</h5>
+          <p className="m-0">
+            Questions or ideas? Email <code>studylink@example.edu</code>
+          </p>
+        </div>
+        <div className="col-md-6">
+          <h5>Version</h5>
+          <p className="m-0">This page is static—no API calls required.</p>
+        </div>
+      </div>
+    </section>
+  );
+}

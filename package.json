@@ -1,17 +1,18 @@
 {
-  "name": "studylink",
+  "name": "studylink-api",
   "version": "1.0.0",
-  "main": "index.js",
+  "description": "StudyLink notes API (SQLite + Express) with edit limits and import",
+  "main": "server.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "node server.js"
+    "start": "node server.js",
+    "dev": "NODE_ENV=development node server.js"
   },
-  "keywords": [],
-  "author": "",
   "license": "ISC",
-  "description": "",
   "dependencies": {
+    "better-sqlite3": "9.6.0",
     "cors": "^2.8.5",
-    "express": "^5.1.0"
+    "dotenv": "17.2.3",
+    "express": "^4.19.2",
+    "mysql2": "3.15.3"
   }
 }
